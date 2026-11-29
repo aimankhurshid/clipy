@@ -1324,12 +1324,19 @@ describe("gladia", () => {
   });
 
   it("times out while a status request is in flight", async () => {
-    const config = await gladiaJob(() => new Promise(() => undefined));
+    let polled = false;
+    const config = await gladiaJob(() => {
+      polled = true;
+      return new Promise(() => undefined);
+    });
     const t0 = Date.now();
-    const err = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 1, timeoutMs: 200 }).catch((e: Error) => e);
+    const err = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 1, timeoutMs: 300 }).catch((e: Error) => e);
     expect(err).toBeInstanceOf(ProviderError);
     expect((err as Error).message).toMatch(/gladia.*timed out/);
     expect(Date.now() - t0).toBeLessThan(2000);
+    // The deadline hit the held status request, not the wait before it.
+    expect(polled).toBe(true);
+    expect(server!.requests.filter((r) => r.method === "GET")).toHaveLength(1);
   });
 
   it("stops at once when cancelled while the job is being deleted after it finished", async () => {
