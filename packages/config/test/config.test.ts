@@ -181,6 +181,14 @@ describe("env vars override the file", () => {
       apiKey: "rev-key",
       model: "machine",
     });
+    expect(errorOf(() => loadConfig({ ...env, CLIPY_TRANSCRIBE: "gladia" })).message).toMatch(
+      /gladia needs an API key.*CLIPY_TRANSCRIBE_API_KEY/,
+    );
+    expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "gladia", CLIPY_TRANSCRIBE_API_KEY: "gladia-key", CLIPY_TRANSCRIBE_MODEL: "solaria-1" }).transcription).toEqual({
+      kind: "gladia",
+      apiKey: "gladia-key",
+      model: "solaria-1",
+    });
     expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "local" }).transcription).toEqual({ kind: "local", model: "english-fast" });
     expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "none" }).transcription).toEqual({ kind: "none" });
   });
@@ -267,6 +275,11 @@ describe("transcription presets", () => {
   it("accepts revai in config.json", () => {
     saveConfig({ transcription: { kind: "revai", apiKey: "rev-file-key" } }, env);
     expect(loadConfig(env).transcription).toEqual({ kind: "revai", apiKey: "rev-file-key" });
+  });
+
+  it("accepts gladia in config.json", () => {
+    saveConfig({ transcription: { kind: "gladia", apiKey: "gladia-file-key", model: "solaria-1" } }, env);
+    expect(loadConfig(env).transcription).toEqual({ kind: "gladia", apiKey: "gladia-file-key", model: "solaria-1" });
   });
 
   it("refuses a transcription key or hosted model without CLIPY_TRANSCRIBE", () => {
