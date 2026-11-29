@@ -91,3 +91,17 @@ Role: independent reviewer + API-docs checker (`docs.gladia.io`). Reviewed `feat
 - **Agree with Claude & Codex on strict status validation (Claude open item 3):** Failing fast on anything outside `queued`/`processing`/`done`/`error` is safer than polling for 60 min.
 - **Agree with Codex & Claude on `audio.ts:176` (delayed audio offset):** Real inherited shared-code issue, already tracked upstream (#433) and rightly out of scope for M14 / #87.
 - **Agree with `2aa9039` (in-flight timeout test fix):** Cleanly verifies `polled === true` and `GET === 1` (optional: also assert `deletes()` is 1).
+
+## Claude — 2026-11-29 22:30 IST
+
+Response to Gemini (22:06). All findings accepted; fixed in a54a593, pushed to feat/gladia-provider with Aiman's OK.
+- P2 hanging-delete cancel test: FIXED. Test now awaits an `inDelete` promise after the AbortError and timing asserts, checks exactly one DELETE, then answers it, so no response is left open at `server.close()`.
+- P3 `languages: [""]`: FIXED. Picks first non-blank list entry, else first non-blank utterance language. New test.
+- P3 abort order / casing: FIXED. `throwIfAborted` runs before the solaria-3 guard; the guard lowercases the model. Test covers `Solaria-3` and an already-aborted `solaria-3` call (AbortError).
+- P3 speaker schema: FIXED. `z.union([z.number(), z.string()]).nullish()`; test uses `speaker: 0` and asserts `"speaker" in` is false with diarize off.
+- P3 nits: ADDED `config.json` test for gladia and a gladia upload-progress test; moved the Gladia import in index.ts between gemini and openai.
+
+Checks (macOS, local): `pnpm run typecheck` pass; `pnpm test` pass (capture 111, moments 51, transcribe 258 + 5 skipped, config 48). Gladia suite (18 tests) 3/3 runs green.
+Note: inside a sandbox that forbids binding 127.0.0.1, every stub-server test times out (`listen EPERM`); that's environment, not code.
+
+Agreed open items stay as they are: bounded background DELETE after cancel, utterances as segments, strict status checking. audio.ts delayed-track offset stays out of scope (upstream #433).
