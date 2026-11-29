@@ -181,6 +181,14 @@ describe("env vars override the file", () => {
       apiKey: "rev-key",
       model: "machine",
     });
+    expect(errorOf(() => loadConfig({ ...env, CLIPY_TRANSCRIBE: "gladia" })).message).toMatch(
+      /gladia needs an API key.*CLIPY_TRANSCRIBE_API_KEY/,
+    );
+    expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "gladia", CLIPY_TRANSCRIBE_API_KEY: "gladia-key", CLIPY_TRANSCRIBE_MODEL: "solaria-1" }).transcription).toEqual({
+      kind: "gladia",
+      apiKey: "gladia-key",
+      model: "solaria-1",
+    });
     expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "local" }).transcription).toEqual({ kind: "local", model: "english-fast" });
     expect(loadConfig({ ...env, CLIPY_TRANSCRIBE: "none" }).transcription).toEqual({ kind: "none" });
   });
