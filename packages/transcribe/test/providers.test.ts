@@ -1253,9 +1253,10 @@ describe("gladia", () => {
   });
 
   it("stops at once when cancelled during polling, even if the delete hangs", async () => {
+    const held: Parameters<Handler>[1][] = [];
     const config = await gladiaJob(
       (_req, res) => json(res, { id: "g1", status: "processing" }),
-      () => new Promise(() => undefined),
+      (_req, res) => void held.push(res),
     );
     const ac = new AbortController();
     const input = { ...(await audioInput(1)), signal: ac.signal };
@@ -1264,6 +1265,7 @@ describe("gladia", () => {
     setTimeout(() => ac.abort(), 50);
     await expect(p).rejects.toMatchObject({ name: "AbortError" });
     expect(Date.now() - t0).toBeLessThan(1000);
+    for (const res of held) json(res, {}, 202);
   });
 
   it("times out when polling takes too long, without waiting for the poll interval, and deletes the job", async () => {
@@ -1275,6 +1277,87 @@ describe("gladia", () => {
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(server!.requests.filter((r) => r.method === "GET")).toHaveLength(0);
     expect(deletes()).toHaveLength(1);
+  });
+
+  it("fails on a finished job with no transcript, but accepts an empty utterance list for silent audio", async () => {
+    let config = await gladiaJob((_req, res) => json(res, { id: "g1", status: "done", result: { metadata: {} } }));
+    const err = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 5 }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toMatch(/gladia.*no transcript/);
+    expect(deletes()).toHaveLength(1);
+
+    await server!.close();
+    config = await gladiaJob((_req, res) => json(res, { id: "g1", status: "done", result: { transcription: { languages: [], utterances: [] } } }));
+    const silent = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 5 });
+    expect(silent.segments).toEqual([]);
+  });
+
+  it("fails at once on an unknown job status instead of polling until the timeout", async () => {
+    const config = await gladiaJob((_req, res) => json(res, { id: "g1", status: "paused" }));
+    const t0 = Date.now();
+    const err = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 5 }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toMatch(/gladia.*unknown job status/);
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it("refuses a model that needs a fixed language before sending any audio", async () => {
+    server = await fakeServer((_req, res) => json(res, {}));
+    const err = await transcribeGladia(await audioInput(1), { apiKey: KEY, baseUrl: server.url, model: "solaria-3" }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toMatch(/gladia.*solaria-3.*language/);
+    expect(server.requests).toHaveLength(0);
+  });
+
+  it("stops when cancelled while a status request is in flight", async () => {
+    let polled!: () => void;
+    const inFlight = new Promise<void>((r) => (polled = r));
+    const config = await gladiaJob(() => {
+      polled();
+      return new Promise(() => undefined);
+    });
+    const ac = new AbortController();
+    const p = transcribeGladia({ ...(await audioInput(1)), signal: ac.signal }, config, { pollIntervalMs: 1 });
+    await inFlight;
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("times out while a status request is in flight", async () => {
+    const config = await gladiaJob(() => new Promise(() => undefined));
+    const t0 = Date.now();
+    const err = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 1, timeoutMs: 200 }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toMatch(/gladia.*timed out/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it("stops at once when cancelled while the job is being deleted after it finished", async () => {
+    let deleting!: (res: Parameters<Handler>[1]) => void;
+    const inDelete = new Promise<Parameters<Handler>[1]>((r) => (deleting = r));
+    const config = await gladiaJob(
+      (_req, res) => json(res, { id: "g1", status: "done", result: { transcription: { languages: ["en"], utterances: [{ start: 0, end: 1, text: "Hi", language: "en", words: [] }] } } }),
+      (_req, res) => deleting(res),
+    );
+    const ac = new AbortController();
+    const t0 = Date.now();
+    const p = transcribeGladia({ ...(await audioInput(1)), signal: ac.signal }, config, { pollIntervalMs: 1 });
+    const pendingDelete = await inDelete;
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ name: "AbortError" });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    json(pendingDelete, {}, 202);
+  });
+
+  it.runIf(hasFfmpeg)("works end to end through transcribe() from a media file", async () => {
+    await gladiaJob((_req, res) =>
+      json(res, { id: "g1", status: "done", result: { transcription: { languages: ["en"], utterances: [{ start: 0, end: 1, text: "ok", language: "en", words: [] }] } } }),
+    );
+    const dir = tempDir();
+    const media = join(dir, "tone.m4a");
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=2", "-c:a", "aac", media]);
+    const r = await transcribe(media, { kind: "gladia", apiKey: KEY, baseUrl: server!.url });
+    expect(r).toEqual({ segments: [{ startMs: 0, endMs: 1000, text: "ok" }], engine: "gladia", language: "en", gaps: [] });
   });
 
   it("rejects an upload answer without audio_url", async () => {

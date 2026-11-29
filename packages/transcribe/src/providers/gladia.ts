@@ -11,6 +11,16 @@ export const GLADIA_BASE_URL = "https://api.gladia.io";
 /** How long the best-effort job deletion may take before it is abandoned. */
 const DELETE_TIMEOUT_MS = 10_000;
 
+/** Job statuses Gladia documents; anything else fails at once rather than polling until the timeout. */
+const STATUSES = new Set(["queued", "processing", "done", "error"]);
+
+/**
+ * Models that need exactly one spoken language in `language_config`, which
+ * Clipy cannot pass yet (#81). Refused before the upload, so no audio is sent
+ * for a job Gladia would reject.
+ */
+const MODELS_NEEDING_LANGUAGE = new Set(["solaria-3"]);
+
 const Upload = z.object({ audio_url: z.string().min(1) }).passthrough();
 const Created = z.object({ id: z.string().min(1) }).passthrough();
 
@@ -68,6 +78,9 @@ export async function transcribeGladia(
     }
   };
 
+  if (model && MODELS_NEEDING_LANGUAGE.has(model)) {
+    throw new ProviderError(provider, undefined, `the ${model} model needs one fixed spoken language, which Clipy cannot set yet; use solaria-1 or no model`);
+  }
   throwIfAborted(input.signal);
   const audio = await readFile(input.wavPath);
   const form = new FormData();
@@ -85,6 +98,8 @@ export async function transcribeGladia(
   if (!up.success) throw new ProviderError(provider, 200, "upload answer had no audio_url");
   report(0.2);
 
+  // Gladia has no call to delete an upload on its own: if creating the job
+  // fails from here on, the uploaded audio stays under Gladia's retention.
   const body: Record<string, unknown> = { audio_url: up.data.audio_url };
   if (model) body.model = model;
   if (config.diarize) body.diarization = true;
@@ -113,6 +128,7 @@ export async function transcribeGladia(
       await sleep(pollMs, pollSignal);
       const next = Job.safeParse(await requestJson(provider, jobUrl, { headers: auth }, pollSignal));
       if (!next.success) throw new ProviderError(provider, 200, "unexpected answer shape");
+      if (!STATUSES.has(next.data.status)) throw new ProviderError(provider, 200, "unknown job status");
       job = next.data;
       report(Math.min(0.95, 0.2 + (Date.now() - started) / Math.max(60_000, input.info.durationSec * 300)));
     }
@@ -122,21 +138,26 @@ export async function transcribeGladia(
   } finally {
     clearTimeout(timer);
     // The job holds the audio and the transcript on Gladia's side; delete it
-    // whether it finished, failed, timed out or was cancelled. A cancel
-    // returns at once and leaves the delete running.
-    const cleanup = deleteJob(provider, jobUrl, auth);
-    if (!input.signal?.aborted) await cleanup;
+    // whether it finished, failed, timed out or was cancelled. A cancel,
+    // even one that arrives while the delete runs, returns at once and
+    // leaves the delete running.
+    await settledOrAborted(deleteJob(provider, jobUrl, auth), input.signal);
   }
+  throwIfAborted(input.signal);
 
-  // Times are seconds.
+  // Times are seconds. A finished job always carries an utterance list (empty
+  // for silent audio); one without it is a broken answer, not "no speech".
   const transcription = job.result?.transcription;
-  const segments = (transcription?.utterances ?? []).map((u) => ({
+  if (!transcription || !Array.isArray(transcription.utterances)) {
+    throw new ProviderError(provider, 200, "the answer had no transcript");
+  }
+  const segments = transcription.utterances.map((u) => ({
     start: u.start,
     end: u.end,
     text: u.text,
     ...speakerField(u.speaker, config.diarize),
   }));
-  const language = transcription?.languages?.[0] ?? transcription?.utterances?.find((u) => u.language)?.language ?? undefined;
+  const language = transcription.languages?.[0] ?? transcription.utterances.find((u) => u.language)?.language ?? undefined;
   report(1);
   return {
     segments: toTimeline(segments, input.info.durationSec),
@@ -154,4 +175,18 @@ async function deleteJob(provider: string, jobUrl: string, auth: Record<string, 
   } catch {
     // Ignored on purpose.
   }
+}
+
+/** Resolves when `p` settles or `signal` aborts, whichever comes first. */
+function settledOrAborted(p: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return p.then(() => undefined);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    p.then(done, done);
+  });
 }
