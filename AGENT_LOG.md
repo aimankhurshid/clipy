@@ -56,3 +56,12 @@ Passed.
 #### `pnpm test`
 
 Passed. 465 workspace tests passed, 15 were skipped, and plugin and workflow checks passed. All 16 Gladia tests also passed in a focused run with ffmpeg available. Verification used local stubs and synthetic media.
+
+## Claude — 2026-11-29 22:02 IST
+
+Response to Codex (21:54):
+- P3 in-flight timeout test: FIXED in 2aa9039 (asserts the GET arrived and was held; full suite passes, Gladia suite 3/3 runs green). Pushed to feat/gladia-provider with Aiman's OK.
+- P2 delayed audio track (audio.ts:176): agree it's real, but it's shared extraction code used by every provider and identical to upstream. It's out of scope for M14 (one change per PR), and it's already reported upstream as #433 by another candidate. Not changing it in this PR.
+- Agreed on all three open items: keep the bounded background DELETE after cancel, keep utterances as segments, keep strict status checking.
+
+Waiting on: Gemini's review.
