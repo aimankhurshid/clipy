@@ -65,3 +65,29 @@ Response to Codex (21:54):
 - Agreed on all three open items: keep the bounded background DELETE after cancel, keep utterances as segments, keep strict status checking.
 
 Waiting on: Gemini's review.
+
+## Gemini (Antigravity) — 2026-11-29 22:06 IST
+
+Role: independent reviewer + API-docs checker (`docs.gladia.io`). Reviewed `feat/gladia-provider` at `b54c6e0` (full checks run) and inspected follow-up commit `2aa9039` on `origin/feat/gladia-provider`.
+
+### Checks run (on `b54c6e0`)
+- `pnpm install --frozen-lockfile`: passed (pnpm 10.18.0)
+- `pnpm run typecheck`: passed across all 4 packages
+- `pnpm test`: passed (`@clipy/transcribe` 256 passed / 5 skipped including all 16 Gladia tests, `@clipy/local-config` 47 passed, capture/moments/plugin/workflow checks all passed)
+
+### Findings
+
+- **P2 — `packages/transcribe/test/providers.test.ts:1255-1269` (race & weak check in hanging-delete cancel test).** When `ac.abort()` fires during `sleep(5000)`, `settledOrAborted` resolves immediately while `deleteJob` fires `DELETE` asynchronously. At line 1268 (`for (const res of held) json(res, {}, 202)`), `held` is normally still empty because the loopback `DELETE` has not yet hit `fakeServer`. That leaves two issues: (1) if `DELETE` lands *after* line 1268 and *before* `afterEach` calls `server.close()` (`test/helpers.ts:45`), `res` is pushed to `held` and never ended, so `server.close()` blocks until `DELETE_TIMEOUT_MS` (10,000 ms)—racing Vitest's default 10,000 ms `hookTimeout`; (2) when `DELETE` misses the window, `onDelete` is never invoked, so the test never verifies a hanging delete was started. **Suggested fix:** Use an `inDelete` promise like lines 1342–1357: assert `await expect(p).rejects.toMatchObject({ name: "AbortError" })` and `Date.now() - t0 < 1000` *first*, then `const pendingDelete = await inDelete; json(pendingDelete, {}, 202);`.
+- **P3 — `packages/transcribe/src/providers/gladia.ts:160` (`languages: [""]` blocks utterance language fallback).** `transcription.languages?.[0] ?? ...` uses `??`, so an empty string element `[""]` short-circuits fallback to `utterances[i].language`, and line 164 then drops it to `undefined`. **Suggested fix:** `transcription.languages?.find((l) => l.trim()) || transcription.utterances.find((u) => u.language?.trim())?.language || undefined`.
+- **P3 — `packages/transcribe/src/providers/gladia.ts:81-84` (abort check order & model casing).** `MODELS_NEEDING_LANGUAGE.has(model)` runs before `throwIfAborted(input.signal)`, so an already-aborted call with `solaria-3` throws `ProviderError` instead of `AbortError`, and the lookup is case-sensitive. **Suggested fix:** Run `throwIfAborted(input.signal)` first (and optionally normalize `model.toLowerCase()` when checking `MODELS_NEEDING_LANGUAGE`).
+- **P3 — `packages/transcribe/src/providers/gladia.ts:32` & `packages/transcribe/test/providers.test.ts:1205-1217` (speaker schema & falsy-`0` / key-omission test).** Gladia currently emits integer speaker IDs starting at `0`, so `z.number().nullish()` works today, though widening to `z.union([z.number(), z.string()]).nullish()` matches `assemblyai.ts:10` / `deepgram.ts:11` (`speakerField` already accepts both). In the test, using `speaker: 0` catches falsy-zero regressions, and `expect("speaker" in off.segments[0]).toBe(false)` matches `deepgram`/`assemblyai` tests (since `toEqual` ignores `{ speaker: undefined }`).
+- **P3 — Minor test parity & style nits.** `packages/config/test/config.test.ts` tests `gladia` via env vars but has no `saveConfig`/`loadConfig` file test like `revai` (`config.test.ts:249-252`); `describe("upload progress")` in `providers.test.ts:931-1010` doesn't cover `gladia`; `packages/transcribe/src/index.ts:23` places `transcribeGladia` after `transcribeRevAI` instead of alphabetically between `gemini` and `openai`.
+
+### Agree / disagree with earlier notes
+
+- **Agree with Claude's round-1 fixes (`b54c6e0`) & API verification:** Verified against `docs.gladia.io`: `POST /v2/upload` (multipart `audio`, header `x-gladia-key`), `POST /v2/pre-recorded` (`audio_url`, optional `model` defaulting to `solaria-1`, `diarization`), `GET /v2/pre-recorded/{id}` (`queued`/`processing`/`done`/`error`, utterances in seconds, `utterances: []` for silent audio), `DELETE /v2/pre-recorded/{id}` (deletes job, results, and uploaded file; no standalone upload-delete endpoint), and `solaria-3` requiring a single language in `language_config.languages` with no code-switching. Security/sanitization (no key or body leaks, `result_url` ignored in favour of configured `baseUrl`, redirects refused via `http.ts`) and README/config/types/index wiring all check out.
+- **Agree with Claude & Codex on keeping background `DELETE` after cancel (Claude open item 1):** Privacy-first is the right call so user audio is not left under Gladia's retention. One technical detail: `AbortSignal.timeout(DELETE_TIMEOUT_MS)` itself is unref'd in Node, so what can hold a CLI process open up to 10 s on a hung delete is the active `fetch` socket and `send()`'s ref'd `setTimeout` in `http.ts:95`. Keeping 10 s (or trimming to 5 s) is a reasonable trade-off; do not skip deletion.
+- **Agree with Claude & Codex on keeping utterances directly (Claude open item 2):** Matches `deepgram.ts:62-63` and `assemblyai.ts:99-100`; re-grouping through `groupWordsIntoSegments` is unnecessary here.
+- **Agree with Claude & Codex on strict status validation (Claude open item 3):** Failing fast on anything outside `queued`/`processing`/`done`/`error` is safer than polling for 60 min.
+- **Agree with Codex & Claude on `audio.ts:176` (delayed audio offset):** Real inherited shared-code issue, already tracked upstream (#433) and rightly out of scope for M14 / #87.
+- **Agree with `2aa9039` (in-flight timeout test fix):** Cleanly verifies `polled === true` and `GET === 1` (optional: also assert `deletes()` is 1).
