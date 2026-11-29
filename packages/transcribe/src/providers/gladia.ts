@@ -29,7 +29,7 @@ const Utterance = z
     start: z.number(),
     end: z.number(),
     text: z.string(),
-    speaker: z.number().nullish(),
+    speaker: z.union([z.number(), z.string()]).nullish(),
     language: z.string().nullish(),
   })
   .passthrough();
@@ -78,10 +78,10 @@ export async function transcribeGladia(
     }
   };
 
-  if (model && MODELS_NEEDING_LANGUAGE.has(model)) {
+  throwIfAborted(input.signal);
+  if (model && MODELS_NEEDING_LANGUAGE.has(model.toLowerCase())) {
     throw new ProviderError(provider, undefined, `the ${model} model needs one fixed spoken language, which Clipy cannot set yet; use solaria-1 or no model`);
   }
-  throwIfAborted(input.signal);
   const audio = await readFile(input.wavPath);
   const form = new FormData();
   form.append("audio", new Blob([new Uint8Array(audio)], { type: "audio/wav" }), "audio.wav");
@@ -157,11 +157,11 @@ export async function transcribeGladia(
     text: u.text,
     ...speakerField(u.speaker, config.diarize),
   }));
-  const language = transcription.languages?.[0] ?? transcription.utterances.find((u) => u.language)?.language ?? undefined;
+  const language = transcription.languages?.find((l) => l.trim()) || transcription.utterances.find((u) => u.language?.trim())?.language;
   report(1);
   return {
     segments: toTimeline(segments, input.info.durationSec),
-    language: language || undefined,
+    language: language?.trim() || undefined,
     engine: `gladia${model ? `:${model}` : ""}`,
     gaps: [],
   };

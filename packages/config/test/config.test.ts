@@ -277,6 +277,11 @@ describe("transcription presets", () => {
     expect(loadConfig(env).transcription).toEqual({ kind: "revai", apiKey: "rev-file-key" });
   });
 
+  it("accepts gladia in config.json", () => {
+    saveConfig({ transcription: { kind: "gladia", apiKey: "gladia-file-key", model: "solaria-1" } }, env);
+    expect(loadConfig(env).transcription).toEqual({ kind: "gladia", apiKey: "gladia-file-key", model: "solaria-1" });
+  });
+
   it("refuses a transcription key or hosted model without CLIPY_TRANSCRIBE", () => {
     const missing = { CLIPY_LOCAL_CONFIG: join(dir, "absent.json") };
     const secret = "sk-transcribe-secret-123";

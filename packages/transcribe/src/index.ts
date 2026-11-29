@@ -18,9 +18,9 @@ import { audioInputFor, type AudioInput, type EngineOutput } from "./providers/c
 import { transcribeDeepgram } from "./providers/deepgram.js";
 import { transcribeElevenLabs } from "./providers/elevenlabs.js";
 import { transcribeGemini } from "./providers/gemini.js";
+import { transcribeGladia } from "./providers/gladia.js";
 import { transcribeOpenAICompatible } from "./providers/openai.js";
 import { transcribeRevAI } from "./providers/revai.js";
-import { transcribeGladia } from "./providers/gladia.js";
 import type { TranscribeOptions, TranscribeResult, TranscriptGap, TranscriptionConfig } from "./types.js";
 
 export type {
