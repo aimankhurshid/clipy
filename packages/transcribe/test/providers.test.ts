@@ -1226,20 +1226,34 @@ describe("gladia", () => {
       json(res, {
         id: "g1",
         status: "done",
-        result: { transcription: { languages: ["en"], utterances: [{ start: 0, end: 0.9, text: "Hi.", speaker: 0, language: "en", words: [] }] } },
+        result: {
+          transcription: {
+            languages: ["en"],
+            utterances: [
+              { start: 0, end: 0.4, text: "Hi.", speaker: 0, language: "en", words: [] },
+              { start: 0.5, end: 0.9, text: "Hello.", speaker: "A", language: "en", words: [] },
+            ],
+          },
+        },
       });
     let config = await gladiaJob(done);
     const on = await transcribeGladia(await audioInput(1), { ...config, model: "solaria-1", diarize: true }, { pollIntervalMs: 5 });
     expect(JSON.parse(server!.requests[1].body.toString())).toEqual({ audio_url: "https://api.gladia.io/file/abc", model: "solaria-1", diarization: true });
-    expect(on.segments).toEqual([{ startMs: 0, endMs: 900, text: "Hi.", speaker: "0" }]);
+    expect(on.segments).toEqual([
+      { startMs: 0, endMs: 400, text: "Hi.", speaker: "0" },
+      { startMs: 500, endMs: 900, text: "Hello.", speaker: "A" },
+    ]);
     expect(on.engine).toBe("gladia:solaria-1");
 
     await server!.close();
     config = await gladiaJob(done);
     const off = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 5 });
     expect(JSON.parse(server!.requests[1].body.toString())).not.toHaveProperty("diarization");
-    expect(off.segments).toEqual([{ startMs: 0, endMs: 900, text: "Hi." }]);
-    expect("speaker" in off.segments[0]).toBe(false);
+    expect(off.segments).toEqual([
+      { startMs: 0, endMs: 400, text: "Hi." },
+      { startMs: 500, endMs: 900, text: "Hello." },
+    ]);
+    for (const segment of off.segments) expect("speaker" in segment).toBe(false);
   });
 
   it("falls back to an utterance's language when the language list is blank", async () => {
@@ -1248,6 +1262,14 @@ describe("gladia", () => {
     );
     const r = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 5 });
     expect(r.language).toBe("es");
+  });
+
+  it("skips blank entries in the language list before falling back to an utterance's language", async () => {
+    const config = await gladiaJob((_req, res) =>
+      json(res, { id: "g1", status: "done", result: { transcription: { languages: ["", "en"], utterances: [{ start: 0, end: 1, text: "Hola", language: "es", words: [] }] } } }),
+    );
+    const r = await transcribeGladia(await audioInput(1), config, { pollIntervalMs: 5 });
+    expect(r.language).toBe("en");
   });
 
   it("fails cleanly when the job fails, without the provider's detail, and still deletes it", async () => {
@@ -1288,15 +1310,24 @@ describe("gladia", () => {
   it("stops at once when cancelled during polling, even if the delete hangs", async () => {
     let deleting!: (res: Parameters<Handler>[1]) => void;
     const inDelete = new Promise<Parameters<Handler>[1]>((r) => (deleting = r));
+    let polled!: () => void;
+    const firstPoll = new Promise<void>((r) => (polled = r));
     const config = await gladiaJob(
-      (_req, res) => json(res, { id: "g1", status: "processing" }),
+      (_req, res) => {
+        json(res, { id: "g1", status: "processing" });
+        polled();
+      },
       (_req, res) => deleting(res),
     );
     const ac = new AbortController();
     const input = { ...(await audioInput(1)), signal: ac.signal };
+    const p = transcribeGladia(input, config, { pollIntervalMs: 2000 });
+    // Cancel only once the job exists and is being polled, so there is a job to delete.
+    await firstPoll;
+    // Let the client read that answer, so the cancel lands in the wait between polls.
+    await new Promise((r) => setTimeout(r, 100));
     const t0 = Date.now();
-    const p = transcribeGladia(input, config, { pollIntervalMs: 5000 });
-    setTimeout(() => ac.abort(), 50);
+    ac.abort();
     await expect(p).rejects.toMatchObject({ name: "AbortError" });
     expect(Date.now() - t0).toBeLessThan(1000);
     // The delete still reaches Gladia after the cancel; answer it so the server can close.
