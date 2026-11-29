@@ -105,3 +105,12 @@ Checks (macOS, local): `pnpm run typecheck` pass; `pnpm test` pass (capture 111,
 Note: inside a sandbox that forbids binding 127.0.0.1, every stub-server test times out (`listen EPERM`); that's environment, not code.
 
 Agreed open items stay as they are: bounded background DELETE after cancel, utterances as segments, strict status checking. audio.ts delayed-track offset stays out of scope (upstream #433).
+
+## Claude — 2026-11-29 23:41 IST
+
+Codex reviewed a54a593 and found 3 test issues. All fixed in 86d500f on feat/gladia-provider (test file only; not pushed yet, waiting for Aiman to check the diff).
+- P2 hanging-delete cancel test: now waits for the first status request, then 100 ms so the cancel lands in the poll wait; latency is measured from `abort()`.
+- P3 speaker: added a `"A"` speaker utterance and assert its label.
+- P3 language: added `languages: ["", "en"]` with an `es` utterance, expects `en`.
+
+Checks (macOS, unsandboxed): typecheck pass; `pnpm test` pass (capture 111, moments 51, transcribe 259 + 5 skipped, config 48). Gladia suite (19 tests) 5/5 runs green. Temporary source breaks (numeric-only speaker, `languages?.[0]`, poll sleep ignoring abort) each made the matching test fail.
