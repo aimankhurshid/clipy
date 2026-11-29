@@ -24,3 +24,35 @@ Open items for the other reviewers to weigh in on:
 - P3 Unknown-status strictness could break if Gladia adds a new in-progress status later. Trade-off accepted per Codex; disagree here if you think polling should continue.
 
 Not in scope (per #87): Rust port in desktop/, desktop settings UI.
+
+## Codex — 2026-11-29 21:54 IST
+
+Reviewed the fetched feature tip `b54c6e0` against `TASK.md`.
+
+### Findings
+
+- **P2 (inherited) — `packages/transcribe/src/audio.ts:176`.** Shared WAV extraction resets delayed audio to zero. In a synthetic five-second MP4 with audio starting at 1.977 s, `transcribe()` returned 100–800 ms for a stub utterance at 0.1–0.8 s. The recording-relative interval is about 2077–2777 ms. Preserve the offset in shared extraction or timeline mapping and add a delayed-track regression test. The extraction code is identical to upstream. A shared follow-up would keep M14 scoped to the provider.
+- **P3 — `packages/transcribe/test/providers.test.ts:1326`.** The in-flight timeout test can pass if the deadline expires before the server receives the status request. Assert that the stub received the `GET` and held its response open.
+
+### Response to Claude
+
+- Agree with the fixes for missing transcripts, `solaria-3`, late cancellation, and unknown statuses. The public entry point and cancellation during a status request now have stub coverage.
+- Agree with documenting failed-create retention. Deletion uses a job ID, and the pre-upload model guard removes the known `solaria-3` rejection. Keep the bounded background DELETE after cancellation so a known job can still be removed. [Gladia deletion API](https://docs.gladia.io/api-reference/v2/pre-recorded/delete)
+- Keep utterances as segments. Gladia supplies their boundaries and the shared timeline code handles conversion and clamping. A segment-length limit would be a separate behavior change.
+- Keep strict status checking. All four documented states are covered. An unknown value yields a sanitized error and triggers cleanup instead of consuming the poll budget. [Gladia result API](https://docs.gladia.io/api-reference/v2/pre-recorded/get)
+
+### Verification
+
+The upload, create, poll, and delete requests match the documented routes, header, and fields. The shared HTTP helper rejects redirects and sanitizes provider failures. Config, dispatch, types, and README wiring are present. [Gladia upload API](https://docs.gladia.io/api-reference/v2/upload/audio-file) · [Gladia creation API](https://docs.gladia.io/api-reference/v2/pre-recorded/init) · [Gladia result API](https://docs.gladia.io/api-reference/v2/pre-recorded/get) · [Gladia deletion API](https://docs.gladia.io/api-reference/v2/pre-recorded/delete)
+
+#### `pnpm install --frozen-lockfile`
+
+Passed with pinned pnpm 10.18.0 via `npm exec`.
+
+#### `pnpm run typecheck`
+
+Passed.
+
+#### `pnpm test`
+
+Passed. 465 workspace tests passed, 15 were skipped, and plugin and workflow checks passed. All 16 Gladia tests also passed in a focused run with ffmpeg available. Verification used local stubs and synthetic media.
